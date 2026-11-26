@@ -29,6 +29,8 @@
   <div class="tools">
     <label class="btn btn-primary" for="file-badges">Load badge report</label>
     <input type="file" id="file-badges" class="visually-hidden" accept=".xlsx,.xls,.csv,.html,.htm">
+    <label class="btn" for="file-course">Load course report</label>
+    <input type="file" id="file-course" class="visually-hidden" accept=".xlsx,.xls,.csv,.html,.htm">
     <button class="btn btn-icon" id="btn-settings" type="button" aria-expanded="false" aria-controls="settings" title="Settings">
       <span aria-hidden="true">&#9881;</span><span class="visually-hidden">Settings</span>
     </button>
@@ -78,9 +80,9 @@
 
   <section id="empty" class="empty">
     <div class="card empty-card" id="dropzone">
-      <h2>Load a Moodle Workplace badge report</h2>
-      <p>Choose the badge report (Excel, CSV or the HTML export) with <strong>Load badge report</strong>, or drop it here. The file is read in your browser and is never uploaded.</p>
-      <p><label class="btn btn-primary" for="file-badges">Choose file</label></p>
+      <h2>Load the badge report and the course report</h2>
+      <p>Use <strong>Load badge report</strong> (Excel, CSV or the HTML export) and <strong>Load course report</strong> (Excel or CSV from Moodle course categories), or drop both files here in any order. Files are read in your browser and never uploaded.</p>
+      <p><label class="btn btn-primary" for="file-badges">Choose badge report</label> <label class="btn" for="file-course">Choose course report</label> <span id="course-state" class="small"></span></p>
     </div>
   </section>
 
