@@ -58,9 +58,9 @@
       <p class="hint">Active = earned a badge within this many days of the newest badge in the file.</p>
     </div>
     <div class="field">
-      <label for="file-roster">Roster (optional): email, department</label>
+      <label for="file-roster">Roster (optional): email, rank</label>
       <input id="file-roster" type="file" accept=".xlsx,.xls,.csv">
-      <p class="hint">Adds Department (and rank). Columns: <code>email</code>, <code>department</code>, optional <code>rank</code>, <code>hire date</code>.</p>
+      <p class="hint">Adds rank. Columns: <code>email</code>, <code>rank</code>, optional <code>hire date</code>.</p>
     </div>
     <div class="field">
       <label for="file-map">Badge-to-theme map (optional)</label>
@@ -111,7 +111,9 @@
           <option value="all">All faculty</option>
           <option value="gold">Gold achievers</option>
           <option value="silver">Silver achievers</option>
-          <option value="bronze">Bronze achievers</option>
+          <option value="bronzeDone">Bronze achievers (requirements met)</option>
+          <option value="bronzeProgress">Bronze in progress (with requirements)</option>
+          <option value="bronze">Bronze tier only (no Silver/Gold)</option>
           <option value="none">In progress (no tier yet)</option>
         </select></div>
       <div class="field"><label for="year-college">Academic year</label><select id="year-college" class="year-select"></select></div>

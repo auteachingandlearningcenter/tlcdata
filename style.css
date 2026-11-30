@@ -307,3 +307,10 @@ details.data-alt summary { cursor: pointer; color: var(--primary); font-weight: 
   details.data-alt { display: none; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+.email-dialog { border: 1px solid var(--border, #ccd); border-radius: 12px; padding: 20px; max-width: 560px; width: calc(100% - 32px); background: var(--surface, #fff); color: var(--text, #1b1f2a); }
+.email-dialog::backdrop { background: rgba(0,0,0,.4); }
+.email-dialog h2 { margin: 0 0 6px; font-size: 1.1rem; }
+.email-dialog .erow { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
+.email-dialog .ek { width: 62px; font-weight: 600; flex: none; }
+.email-dialog .ev { flex: 1; min-width: 0; overflow-wrap: anywhere; }
