@@ -137,8 +137,6 @@ const BRONZE_NEED = 7; // 2 + 2 + 2 + 1 discipline badge
 
 /* Manual Silver awards present in the Moodle report. */
 const SILVER_AWARD_KEYS = ['silver tier engagement', 'silver tier recognition'];
-/* No Gold badge exists in the current report. Add canonical names here when it does. */
-const GOLD_AWARD_KEYS = [];
 /* Essentials of Moodle Certificate = EMC 1-5. Completing all five awards Bronze Tier. */
 const EMC_KEYS = [
   'emc 1 - introduction to moodle', 'emc 2 - create and manage content', 'emc 3 - create assessments and quizzes',
@@ -185,6 +183,9 @@ const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = x => Math.round(x * 100);
 const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const genDate = () => new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const nz = n => (n ? n : '');   // zero counts are left blank
+const BRONZE_RULE_TEXT = 'Bronze Tier = 6 + 1. Six points come from 3 different themes (at least 2 approved sessions in each), plus 1 point for the Discipline Specific Certificate submission.';
 const fmtDate = d => d ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Date not recorded';
 const monthKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 const monthLabel = k => { const [y, m] = k.split('-'); return new Date(+y, +m - 1, 1).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }); };
@@ -194,7 +195,6 @@ const ucfirst = s => s.charAt(0).toUpperCase() + s.slice(1);
 function safeStore(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } return null; }
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
-function cpdPoints(a) { return a.badges.reduce((t, b) => t + ((COURSE_BY_KEY[b.key] || {}).points || 0), 0); }
 function tidyName(n) {
   return String(n || '').replace(/[–—]/g, '-').replace(/®/g, '').replace(/\s+/g, ' ')
     .replace(/\s*-\s*Instructor Approved$/i, '').trim();
@@ -352,7 +352,7 @@ function buildModel(rows) {
 function applyThemeMap() {
   S.catalog.forEach(c => { c.theme = S.themeMap[c.key] || null; });
   const un = new Map();
-  S.catalog.forEach(c => { if (!c.theme && c.count > 0 && !SILVER_AWARD_KEYS.includes(c.key) && !GOLD_AWARD_KEYS.includes(c.key) && !isDisciplineKey(c.key)) un.set(c.name, c.count); });
+  S.catalog.forEach(c => { if (!c.theme && c.count > 0 && !SILVER_AWARD_KEYS.includes(c.key) && !isDisciplineKey(c.key)) un.set(c.name, c.count); });
   S.notes.unmappedBadges = un;
   S.catalogList = Array.from(S.catalog.values())
     .filter(c => c.theme && c.count > 0 && c.availableRow)
@@ -381,21 +381,29 @@ function bronzeCheck(keys, hasDisciplineBadge) {
   const need = RULES.bronzeSessionsPerTheme;
   const themeCounts = {}; THEMES.forEach(t => { themeCounts[t.id] = 0; });
   keys.forEach(k => { const t = S.themeMap[k]; if (t && themeCounts[t] !== undefined) themeCounts[t] += sessionWeight(k); });
+  let disciplineCount = 0; keys.forEach(k => { if (isDisciplineKey(k)) disciplineCount++; });
   const ranked = THEMES.map((t, i) => ({ id: t.id, name: t.name, short: t.short, count: themeCounts[t.id], i }))
     .sort((a, b) => b.count - a.count || a.i - b.i);
   const slots = ranked.slice(0, RULES.bronzeThemes);          // the three strongest themes are the "selected" ones
+  const shown = ranked.filter(t => t.count > 0);               // themes with no badges are never displayed
   const themesMet = ranked.filter(t => t.count >= need).length;
-  const themePts = slots.reduce((n, t) => n + Math.min(t.count, need), 0);
-  const totalBronzeProgress = themePts + (hasDisciplineBadge ? 1 : 0);
+  const themePts = slots.reduce((n, t) => n + Math.min(t.count, need), 0);   // out of 6
+  const discPts = hasDisciplineBadge ? 1 : 0;                                   // out of 1
+  const totalBronzeProgress = themePts + discPts;
   const bronzeEligible = themesMet >= RULES.bronzeThemes && hasDisciplineBadge === true;
   const missing = [];
   if (themesMet < RULES.bronzeThemes) {
-    missing.push(`Themes: ${themesMet} of ${RULES.bronzeThemes} themes have at least ${need} approved sessions`);
-    slots.forEach(t => { if (t.count < need) missing.push(`${t.short}: ${t.count} of ${need} sessions (${need - t.count} more needed)`); });
+    const left = RULES.bronzeThemes - themesMet;
+    missing.push(themesMet ? `Themes: ${themesMet} of ${RULES.bronzeThemes} complete (${need} approved sessions each); ${left} more needed` : `Themes: complete ${need} approved sessions in each of ${RULES.bronzeThemes} different themes`);
+    const partial = ranked.filter(t => t.count > 0 && t.count < need).slice(0, left);
+    partial.forEach(t => missing.push(`${t.short}: ${t.count} of ${need} sessions (${need - t.count} more needed)`));
+    const rest = left - partial.length;
+    if (rest > 0) missing.push(`${rest} more theme${rest > 1 ? 's' : ''} with ${need} approved sessions each`);
   }
-  if (!hasDisciplineBadge) missing.push(`Discipline-specific PD (${RULES.disciplinePointsMax} points): ${BRONZE_DISCIPLINE_NAME} badge not yet completed`);
-  return { themeCounts, ranked, slots, themesMet, hasDisciplineBadge, totalBronzeProgress, bronzeEligible, missing };
+  if (!hasDisciplineBadge) missing.push(`Discipline Specific Certificate submission: 1 required (not yet submitted)`);
+  return { themeCounts, ranked, slots, shown, themesMet, themePts, discPts, disciplineCount, hasDisciplineBadge, totalBronzeProgress, bronzeEligible, missing };
 }
+
 function evaluate(p, badgeList) {
   const badges = badgeList.slice().sort((a, b) => (a.date ? a.date.getTime() : 0) - (b.date ? b.date.getTime() : 0));
   const keys = new Set(badges.map(b => b.key));
@@ -404,7 +412,7 @@ function evaluate(p, badgeList) {
   const unmapped = [];
   badges.forEach(b => {
     const tid = S.themeMap[b.key];
-    if (tid && themeById[tid]) themeById[tid].badges.push(b); else if (!SILVER_AWARD_KEYS.includes(b.key) && !GOLD_AWARD_KEYS.includes(b.key) && !isDisciplineKey(b.key)) unmapped.push(b);
+    if (tid && themeById[tid]) themeById[tid].badges.push(b); else if (!SILVER_AWARD_KEYS.includes(b.key) && !isDisciplineKey(b.key)) unmapped.push(b);
   });
   themes.forEach(t => { t.count = t.badges.reduce((n, b) => n + sessionWeight(b.key), 0); t.done = t.count >= RULES.bronzeSessionsPerTheme; });
 
@@ -425,7 +433,7 @@ function evaluate(p, badgeList) {
   const bronze = Object.assign({ need: BRONZE_NEED, pts: bc.totalBronzeProgress, progress: bc.totalBronzeProgress / BRONZE_NEED, earned: bc.bronzeEligible, eligible: bc.bronzeEligible, date: bronzeDate, via: bc.bronzeEligible ? 'criteria' : null }, bc);
   if (emcDone) {   // EMC 1-5 complete = Bronze, even when the theme and discipline route is not finished
     const viaCriteria = bc.bronzeEligible;
-    Object.assign(bronze, { earned: true, eligible: true, bronzeEligible: true, via: viaCriteria ? 'criteria+emc' : 'emc', pts: BRONZE_NEED, totalBronzeProgress: BRONZE_NEED, progress: 1, missing: [] });
+    Object.assign(bronze, { earned: true, eligible: true, bronzeEligible: true, via: viaCriteria ? 'criteria+emc' : 'emc', pts: BRONZE_NEED, totalBronzeProgress: BRONZE_NEED, themePts: 6, discPts: 1, progress: 1, missing: [] });
     bronze.date = [bronzeDate, emcDate].filter(Boolean).sort((x, y) => x - y)[0] || null;
   }
 
@@ -437,23 +445,17 @@ function evaluate(p, badgeList) {
   const silverProg = silverEarned ? 1 : bronze.progress * 0.5;
   const silver = { earned: silverEarned, via: silverVia, progress: silverProg, emcHave: emcHave.length, emcMissing: EMC_KEYS.filter(k => !keys.has(k)), date: silverDates[0] || null };
 
-  // Gold
-  const goldBadges = badges.filter(b => GOLD_AWARD_KEYS.includes(b.key));
-  const goldEarned = goldBadges.length > 0;
-  const gold = { earned: goldEarned, progress: goldEarned ? 1 : (silverEarned ? 0.5 : silverProg * 0.5), date: goldBadges.length ? goldBadges[0].date : null };
-
   const status = (t, lockedWhen) => t.earned ? 'earned' : (lockedWhen || t.progress <= 0 ? 'locked' : 'progress');
   bronze.status = status(bronze);
   silver.status = status(silver);
-  gold.status = status(gold, !silverEarned);
 
-  const tier = goldEarned ? 'gold' : silverEarned ? 'silver' : bronze.earned ? 'bronze' : 'none';
+  const tier = silverEarned ? 'silver' : bronze.earned ? 'bronze' : 'none';
   const dated = badges.filter(b => b.date);
   return {
-    p, badges, themes, unmapped, bronze, silver, gold, tier,
-    tierRank: { none: 0, bronze: 1, silver: 2, gold: 3 }[tier],
-    progress: goldEarned ? 1 : silverEarned ? 0.75 : bronze.progress * 0.5,
-    totalCourses: badges.filter(b => !SILVER_AWARD_KEYS.includes(b.key) && !GOLD_AWARD_KEYS.includes(b.key)).reduce((n, b) => n + sessionWeight(b.key), 0),
+    p, badges, themes, unmapped, bronze, silver, tier,
+    tierRank: { none: 0, bronze: 1, silver: 2 }[tier],
+    progress: silverEarned ? 1 : bronze.progress * 0.5,
+    totalCourses: badges.filter(b => !SILVER_AWARD_KEYS.includes(b.key) && !isDisciplineKey(b.key)).reduce((n, b) => n + sessionWeight(b.key), 0),
     lastDate: dated.length ? dated[dated.length - 1].date : null,
     firstDate: dated.length ? dated[0].date : null
   };
@@ -475,14 +477,14 @@ function runAnalyses() {
 }
 
 /* ---- aggregations ---- */
-const countTiers = list => list.reduce((c, a) => { c[a.tier]++; return c; }, { none: 0, bronze: 0, silver: 0, gold: 0 });
+const countTiers = list => list.reduce((c, a) => { c[a.tier]++; return c; }, { none: 0, bronze: 0, silver: 0 });
 function groupBy(list, fn) {
   const m = new Map();
   list.forEach(a => { const k = fn(a); if (!m.has(k)) m.set(k, []); m.get(k).push(a); });
   return Array.from(m, ([name, items]) => {
     const t = countTiers(items); const n = items.length;
     return {
-      name, items, n, tiers: t, bronzePlus: n - t.none, silverPlus: t.silver + t.gold, gold: t.gold,
+      name, items, n, tiers: t, bronzePlus: n - t.none, silverPlus: t.silver,
       rate: n ? (n - t.none) / n : 0, avg: n ? items.reduce((s, a) => s + a.progress, 0) / n : 0,
       active: items.filter(a => a.active).length
     };
@@ -504,7 +506,7 @@ function monthlyStats(list) {
   list.forEach(a => a.badges.forEach(b => { if (b.date) { const i = idx[monthKey(b.date)]; issued[i]++; faculty[i].add(a.p.email); } }));
   return { months, issued, faculty: faculty.map(s => s.size) };
 }
-const tierName = t => ({ none: 'No tier yet', bronze: 'Bronze', silver: 'Silver', gold: 'Gold' }[t]);
+const tierName = t => ({ none: 'No tier yet', bronze: 'Bronze', silver: 'Silver' }[t]);
 const hasRoster = () => S.roster.size > 0;
 
 /* ---- individual guidance ---- */
@@ -530,6 +532,8 @@ function bronzeStatusHtml(a) {
   return `<span class="chip progress" tabindex="0" title="${esc(tip)}" aria-label="Not Yet Eligible. ${esc(tip)}">Not Yet Eligible</span>`;
 }
 const bronzeProgressText = a => a.bronze.totalBronzeProgress + '/' + BRONZE_NEED;
+const bronzeBreakdown = a => `${a.bronze.themePts}/6 + ${a.bronze.discPts}/1`;                       // themes + discipline
+const bronzeProgressFull = a => `${bronzeProgressText(a)} (${bronzeBreakdown(a)})`;
 function silverMissing(a) {
   const items = [];
   if (a.silver.earned) return items;
@@ -537,15 +541,6 @@ function silverMissing(a) {
   items.push({ text: 'Application example and reflective statement, submitted to the TLC (awarded as the Silver Tier badge)', pending: true });
   return items;
 }
-function goldMissing(a) {
-  if (a.gold.earned) return [];
-  const items = [];
-  if (!a.silver.earned) items.push({ text: 'Reach Silver first' });
-  items.push({ text: 'Contribution beyond your own teaching (e.g. leading workshops, mentoring, scholarship)', pending: true });
-  items.push({ text: 'Or Advance HE Fellowship D3-D4 (not recorded in the badge report)', pending: true });
-  return items;
-}
-
 /* ==========================================================================
    5. RENDERING HELPERS
    ========================================================================== */
@@ -620,8 +615,7 @@ function renderIndividual() {
     return;
   }
   const p = a.p; const sug = suggestions(a);
-  const earnedTiers = ['bronze', 'silver', 'gold'].filter(t => a[t].earned).length;
-  const badgesEarned = a.totalCourses + earnedTiers;
+  const earnedTiers = ['bronze', 'silver'].filter(t => a[t].earned).length;
 
   const tierCard = (t, label, sub) => `
     <div class="card tier-card">${ring(a[t].progress, tierColor(t), label + ' progress')}
@@ -629,11 +623,10 @@ function renderIndividual() {
         ${bar(a[t].progress, tierColor(t), label + ' progress')}
         <p class="small muted">${esc(sub)}</p></div></div>`;
   const bronzeSub = a.bronze.earned
-    ? (a.bronze.via === 'emc' ? 'Bronze Tier earned by completing all five Essentials of Moodle Certificate courses (EMC 1-5).' : `Bronze Progress ${bronzeProgressText(a)}. All requirements met.`)
-    : `Bronze Progress ${bronzeProgressText(a)}: ${a.bronze.themesMet} of ${RULES.bronzeThemes} themes with 2+ sessions (${a.bronze.slots.map(t => t.short + ' ' + Math.min(t.count, 2) + '/2').join(', ')}), Discipline ${a.bronze.hasDisciplineBadge ? 'done' : 'pending'}.`;
+    ? (a.bronze.via === 'emc' ? 'Bronze Tier earned by completing all five Essentials of Moodle Certificate courses (EMC 1-5).' : `Bronze Progress ${bronzeProgressFull(a)}. All requirements met.`)
+    : `Bronze Progress ${bronzeProgressFull(a)}: 6 from 3 themes (${a.bronze.shown.slice(0, 3).map(t => t.short + ' ' + Math.min(t.count, 2) + '/2').join(', ') || 'none started'}) + 1 Discipline Specific Certificate submission (${a.bronze.hasDisciplineBadge ? 'done' : 'pending'}).`;
   const silverSub = a.silver.earned ? 'Silver Tier badge awarded.'
     : (a.bronze.earned ? 'Bronze earned. Silver needs the application example and reflective statement (not in the report).' : `Bronze first (${pct(a.bronze.progress)}% done), then the application example and reflective statement.`);
-  const goldSub = a.gold.earned ? 'Gold badge awarded.' : (a.silver.earned ? 'Silver done. Contribution evidence is not in the report.' : 'Locked until Silver is earned.');
 
   // gallery
   const special = SPECIAL_BADGES.map(sb => {
@@ -641,19 +634,19 @@ function renderIndividual() {
     return { name: sb.name, status: own ? 'earned' : 'locked', date: own && own.date };
   });
   const emcStatus = a.silver.emcHave === 5 ? 'earned' : a.silver.emcHave > 0 ? 'progress' : 'locked';
-  special.push({ name: 'Essentials of Moodle Certificate', status: emcStatus, extra: `${a.silver.emcHave} of 5 courses` });
+  special.push({ name: 'Essentials of Moodle Certificate', status: emcStatus, extra: a.silver.emcHave ? `${a.silver.emcHave} of 5 courses` : '' });
   const tileTier = (t, label) => `<div class="badge-tile ${a[t].status === 'locked' ? 'locked' : ''}">${medal(tierColor(t), a[t].status === 'locked')}<span class="name">${label}</span>${chip(a[t].status)}<span class="meta">${a[t].earned ? fmtDate(a[t].date) : (a[t].status === 'progress' ? pct(a[t].progress) + '% complete' : 'Not started')}</span></div>`;
   const tileSpecial = s => `<div class="badge-tile ${s.status === 'locked' ? 'locked' : ''}">${medal('var(--accent)', s.status === 'locked')}<span class="name">${esc(s.name)}</span>${chip(s.status)}<span class="meta">${s.extra ? esc(s.extra) : (s.date ? fmtDate(s.date) : '')}</span></div>`;
   const tileTheme = t => {
-    const st = t.done ? 'earned' : t.count > 0 ? 'progress' : 'locked';
-    return `<div class="badge-tile ${st === 'locked' ? 'locked' : ''}">${medal(themeColor(t.id), st === 'locked')}<span class="name">${esc(t.short)}</span>${chip(st)}<span class="meta">${t.count} of ${RULES.bronzeSessionsPerTheme} sessions</span></div>`;
+    const st = t.done ? 'earned' : 'progress';
+    return `<div class="badge-tile ${st === 'locked' ? 'locked' : ''}">${medal(themeColor(t.id), st === 'locked')}<span class="name">${esc(t.short)}</span>${chip(st)}<span class="meta">${Math.min(t.count, RULES.bronzeSessionsPerTheme)} of ${RULES.bronzeSessionsPerTheme} sessions</span></div>`;
   };
 
   // completed
   const completed = a.themes.filter(t => t.badges.length).map(t => `
     <div class="group-title"><span class="dot" style="background:${themeColor(t.id)}"></span>${esc(t.name)} <span class="chip ${t.done ? 'earned' : 'progress'}">${t.count}/${RULES.bronzeSessionsPerTheme}</span></div>
     <ul class="checklist">${t.badges.map(b => `<li><span class="mark done" aria-hidden="true">&#10003;</span><span>${esc(b.name)}<br><span class="small muted">${fmtDate(b.date)}${b.delivery ? ' &middot; ' + esc(b.delivery) : ''}</span></span></li>`).join('')}</ul>`).join('');
-  const awards = a.badges.filter(b => SILVER_AWARD_KEYS.includes(b.key) || GOLD_AWARD_KEYS.includes(b.key) || isDisciplineKey(b.key));
+  const awards = a.badges.filter(b => SILVER_AWARD_KEYS.includes(b.key) || isDisciplineKey(b.key));
   const other = a.unmapped;
   const completedHtml = (completed || '') +
     (awards.length ? `<div class="group-title">Tier awards and discipline requirement</div><ul class="checklist">${awards.map(b => `<li><span class="mark done" aria-hidden="true">&#10003;</span><span>${esc(b.name)}<br><span class="small muted">${fmtDate(b.date)}</span></span></li>`).join('')}</ul>` : '') +
@@ -662,12 +655,11 @@ function renderIndividual() {
   // missing & gap
   const mk = (label, items) => items.length ? `<div class="group-title">${label}</div><ul class="checklist">${items.map(i => `<li><span class="mark todo" aria-hidden="true">&#9675;</span><span>${esc(i.text)}${i.pending ? ' <span class="chip pending">Not in report</span>' : ''}</span></li>`).join('')}</ul>` : '';
   const bm = bronzeMissing(a);
-  const sm = silverMissing(a), gm = goldMissing(a);
-  const missingHtml = mk('Bronze', bm) + mk('Silver', sm) + mk('Gold', gm);
+  const sm = silverMissing(a);
+  const missingHtml = mk('Bronze', bm) + mk('Silver', sm);
   const gapCard = (label, t, items, lead) => `<div class="card"><h3>${label} ${chip(a[t].status)}</h3><p class="lead" style="font-size:1.05rem;font-weight:600">${esc(lead)}</p><ul class="small" style="margin:.3rem 0 0 1.1rem;padding:0">${items.map(i => `<li>${esc(i.text)}${i.pending ? ' (not in report)' : ''}</li>`).join('') || '<li>Nothing outstanding.</li>'}</ul></div>`;
-  const bLead = a.bronze.earned ? 'Bronze requirements met' : `${plural(sug.remaining, 'requirement', 'requirements')} to go`;
+  const bLead = a.bronze.earned ? 'Bronze requirements met' : `${plural(sug.remaining, 'requirement', 'requirements')} to go (${bronzeBreakdown(a)})`;
   const sLead = a.silver.earned ? 'Awarded' : (a.bronze.earned ? 'Evidence needed' : 'Bronze + evidence needed');
-  const gLead = a.gold.earned ? 'Awarded' : (a.silver.earned ? 'Contribution evidence needed' : 'Locked until Silver');
 
   // advisor
   const adv = [];
@@ -685,18 +677,14 @@ function renderIndividual() {
   } else if (!a.silver.earned) {
     adv.push('<p class="lead">Bronze Tier requirements met. Silver is next.</p>');
     adv.push('<p>Submit your application example and reflective statement to the TLC (tlc@ajman.ac.ae).</p>');
-  } else if (!a.gold.earned) {
-    adv.push('<p class="lead">Silver Tier achieved. Gold is the next step.</p>');
-    adv.push('<p>Gold needs a contribution beyond your own teaching (for example leading a workshop or mentoring colleagues) or Advance HE Fellowship D3-D4. Speak to the TLC to record it; the badge report does not track this.</p>');
   } else {
-    adv.push('<p class="lead">Gold Tier achieved. Thank you for your contribution.</p>');
+    adv.push('<p class="lead">Silver Tier achieved. Thank you for your contribution.</p>');
   }
 
   // timeline
   const events = a.badges.map(b => ({ date: b.date, title: b.name, sub: (S.themeMap[b.key] ? THEMES.find(t => t.id === S.themeMap[b.key]).short : (SILVER_AWARD_KEYS.includes(b.key) ? 'Tier award' : (isDisciplineKey(b.key) ? 'Discipline requirement' : 'Unassigned theme'))) + (b.delivery ? ' · ' + b.delivery : '') }));
   if (a.bronze.earned) events.push({ date: a.bronze.date, title: 'Bronze Tier requirement met', sub: 'Milestone', ms: true });
   if (a.silver.earned) events.push({ date: a.silver.date, title: 'Silver Tier achieved', sub: 'Milestone', ms: true });
-  if (a.gold.earned) events.push({ date: a.gold.date, title: 'Gold Tier achieved', sub: 'Milestone', ms: true });
   events.sort((x, y) => (x.date ? x.date.getTime() : 0) - (y.date ? y.date.getTime() : 0) || (x.ms ? 1 : 0) - (y.ms ? 1 : 0));
   const timeline = `<ol class="timeline">${events.map(e => `<li class="${e.ms ? 'milestone' : ''}"><time datetime="${e.date ? e.date.toISOString().slice(0, 10) : ''}">${fmtDate(e.date)}</time><span class="t">${esc(e.title)}</span><span class="small muted">${esc(e.sub)}</span></li>`).join('')}</ol>`;
 
@@ -704,7 +692,7 @@ function renderIndividual() {
     <div class="card profile" style="margin-bottom:16px">
       <div class="avatar" aria-hidden="true">${esc(initials(p.name))}</div>
       <div><h2 dir="auto">${esc(p.name)}</h2>
-        <dl><dt>Email</dt><dd>${esc(p.email)}</dd><dt>College</dt><dd>${esc(p.college)}</dd>
+        <dl><dt>Email</dt><dd>${esc(p.email)}</dd><dt>College</dt><dd>${esc(p.college)}</dd><dt>Report generated</dt><dd>${genDate()}</dd>
         ${p.rank ? `<dt>Rank</dt><dd>${esc(p.rank)}</dd>` : ''}</dl></div>
     </div>
     <div class="actions no-print">
@@ -714,27 +702,26 @@ function renderIndividual() {
       <button class="btn" type="button" data-act="ind-xlsx">Download report</button>
     </div>
     <div class="grid g4">
-      ${kpi('Total courses', a.totalCourses, 'Distinct course badges (Case Study = 2)')}
-      ${kpi('CPD points', cpdPoints(a), 'From the Course Report')}
-      ${kpi('Badges earned', badgesEarned, `${a.totalCourses} course + ${earnedTiers} tier`)}
+      ${a.totalCourses ? kpi('Total courses', a.totalCourses, 'Distinct course badges (Case Study = 2)') : ''}
+      ${kpi('Discipline Specific Certificate submission', a.bronze.disciplineCount, '1 required for Bronze')}
       ${kpi('Current tier', tierName(a.tier), a.tier === 'none' ? 'Bronze not yet met' : 'Highest tier reached', a.tier === 'none' ? '' : 'tier-' + a.tier)}
     </div>
     <h2 class="section-title">Professional development progress</h2>
-    <div class="grid g3">
-      ${tierCard('bronze', 'Bronze', bronzeSub)}${tierCard('silver', 'Silver', silverSub)}${tierCard('gold', 'Gold', goldSub)}
+    <div class="grid g2">
+      ${tierCard('bronze', 'Bronze', bronzeSub)}${tierCard('silver', 'Silver', silverSub)}
     </div>
     <div class="card" style="margin-bottom:16px"><h3>Progress by theme</h3>
-      ${a.themes.map(t => `<div class="bar-row"><span><span class="dot" style="background:${themeColor(t.id)}"></span> ${esc(t.short)}</span>${bar(Math.min(1, t.count / RULES.bronzeSessionsPerTheme), themeColor(t.id), t.short + ' sessions')}<span>${t.count}/${RULES.bronzeSessionsPerTheme}</span></div>`).join('')}
-      <p class="small muted">Bronze Tier needs at least 2 approved sessions in each of 3 themes, plus the discipline requirement. Themes come from the Course Report categories.</p></div>
+      ${a.themes.filter(t => t.count > 0).map(t => `<div class="bar-row"><span><span class="dot" style="background:${themeColor(t.id)}"></span> ${esc(t.short)}</span>${bar(Math.min(1, t.count / RULES.bronzeSessionsPerTheme), themeColor(t.id), t.short + ' sessions')}<span>${t.count}/${RULES.bronzeSessionsPerTheme}</span></div>`).join('')}
+      <p class="small muted">${esc(BRONZE_RULE_TEXT)} Themes come from the Course Report categories. Themes with no badges are not listed.</p>${a.themes.some(t => t.count > 0) ? '' : '<p class="muted">No theme sessions completed yet.</p>'}</div>
     <h2 class="section-title">Badge gallery</h2>
-    <div class="card" style="margin-bottom:16px"><div class="gallery">${tileTier('bronze', 'Bronze')}${tileTier('silver', 'Silver')}${tileTier('gold', 'Gold')}${special.map(tileSpecial).join('')}</div>
-      <h3 style="margin:16px 0 8px">Theme badges</h3><div class="gallery">${a.themes.map(tileTheme).join('')}</div></div>
+    <div class="card" style="margin-bottom:16px"><div class="gallery">${tileTier('bronze', 'Bronze')}${tileTier('silver', 'Silver')}${special.map(tileSpecial).join('')}</div>
+      <h3 style="margin:16px 0 8px">Theme badges</h3><div class="gallery">${a.themes.filter(t => t.count > 0).map(tileTheme).join('') || '<p class="muted">No theme badges yet.</p>'}</div></div>
     <div class="grid g2">
       <div class="card"><h2>Completed requirements</h2>${completedHtml}</div>
       <div class="card"><h2>Missing requirements</h2>${missingHtml || '<p class="muted">Nothing outstanding.</p>'}</div>
     </div>
     <h2 class="section-title">Gap analysis</h2>
-    <div class="grid g3">${gapCard('Bronze', 'bronze', bm, bLead)}${gapCard('Silver', 'silver', sm, sLead)}${gapCard('Gold', 'gold', gm, gLead)}</div>
+    <div class="grid g2">${gapCard('Bronze', 'bronze', bm, bLead)}${gapCard('Silver', 'silver', sm, sLead)}</div>
     <div class="card advisor" style="margin-bottom:16px"><h2>AI progress advisor</h2>${adv.join('')}
       <p class="small muted">Rule-based guidance computed from this report; it does not use an external AI service.</p></div>
     <div class="card"><h2>Achievement timeline</h2>${timeline}</div>`;
@@ -767,7 +754,7 @@ function chartCard(id, title, desc, heightPx) {
 function leaderboardPeople(list) {
   const top = list.slice().sort((x, y) => y.tierRank - x.tierRank || y.progress - x.progress || y.totalCourses - x.totalCourses).slice(0, 10);
   return table([{ h: '#', num: 1 }, { h: 'Faculty', dir: 1 }, { h: 'College' }, { h: 'Tier' }, { h: 'Courses', num: 1 }, { h: 'Bronze Progress', num: 1 }, { h: 'Bronze Status' }],
-    top.map((a, i) => [i + 1, esc(a.p.name), esc(a.p.college), `<span style="color:${tierColor(a.tier)};font-weight:700">${tierName(a.tier)}</span>`, a.totalCourses, bronzeProgressText(a), bronzeStatusHtml(a)]),
+    top.map((a, i) => [i + 1, esc(a.p.name), esc(a.p.college), `<span style="color:${tierColor(a.tier)};font-weight:700">${tierName(a.tier)}</span>`, nz(a.totalCourses), bronzeProgressText(a), bronzeStatusHtml(a)]),
     { caption: 'Top faculty (by tier, then progress, then courses)' });
 }
 function bronzeReportHtml(list) {
@@ -775,14 +762,14 @@ function bronzeReportHtml(list) {
   const eligible = list.filter(a => a.bronze.bronzeEligible).sort(byName);
   const not = list.filter(a => !a.bronze.bronzeEligible).sort((x, y) => y.bronze.totalBronzeProgress - x.bronze.totalBronzeProgress || byName(x, y));
   const noDisc = !Array.from(S.catalog.keys()).some(isDisciplineKey);
-  const cols = [{ h: '#', num: 1 }, { h: 'Faculty', dir: 1 }, { h: 'College' }, { h: 'Themes met (of 3)', num: 1 }, { h: 'Strongest themes' }, { h: 'Discipline' }, { h: 'Bronze Progress', num: 1 }, { h: 'Bronze Status' }];
-  const row = (a, i) => [i + 1, esc(a.p.name), esc(a.p.college), Math.min(a.bronze.themesMet, 3) + '/3', esc(a.bronze.slots.map(t => t.short + ' ' + t.count).join(', ')), a.bronze.via === 'emc' ? 'Via EMC' : (a.bronze.hasDisciplineBadge ? 'Yes' : 'No'), bronzeProgressText(a), bronzeStatusHtml(a)];
+  const cols = [{ h: '#', num: 1 }, { h: 'Faculty', dir: 1 }, { h: 'College' }, { h: 'Themes complete', num: 1 }, { h: 'Themes started' }, { h: 'Discipline Specific Certificate submissions', num: 1 }, { h: 'Bronze Progress (6 + 1)', num: 1 }, { h: 'Bronze Status' }];
+  const row = (a, i) => [i + 1, esc(a.p.name), esc(a.p.college), nz(Math.min(a.bronze.themesMet, 3)), esc(a.bronze.shown.map(t => t.short + ' ' + t.count).join(', ')), a.bronze.via === 'emc' ? 'Via EMC' : a.bronze.disciplineCount, bronzeProgressFull(a), bronzeStatusHtml(a)];
   const notCols = cols.concat([{ h: 'Missing requirements' }]);
   return `<h2 class="section-title">Bronze Tier report</h2>
     <div class="card" style="margin-bottom:16px">
       <p><strong>${eligible.length} of ${list.length}</strong> faculty are Bronze eligible.</p>
-      <p class="small muted">Bronze needs at least 2 approved PD sessions (unique badges) in each of at least 3 competency themes, plus discipline-specific PD worth up to 5 points (the ${esc(BRONZE_DISCIPLINE_NAME)} badge). That is 7 requirements: 2 + 2 + 2 + 1. A badge earned more than once counts once.</p>
-      ${noDisc ? `<p class="placeholder" style="margin:8px 0">No "${esc(BRONZE_DISCIPLINE_NAME)}" badge exists in the loaded report, so no faculty can be eligible yet. It will count automatically once it appears.</p>` : ''}
+      <p class="small muted">${esc(BRONZE_RULE_TEXT)} A badge earned more than once counts once. Report generated: ${genDate()}. Discipline Specific Certificate submissions recorded: ${list.reduce((n, a) => n + a.bronze.disciplineCount, 0)} (faculty: ${list.filter(a => a.bronze.disciplineCount > 0).length}).</p>
+      ${noDisc ? `<p class="placeholder" style="margin:8px 0">No "${esc(BRONZE_DISCIPLINE_NAME)}" badge exists in the loaded report, so only faculty who completed EMC 1-5 can be eligible yet. It will count automatically once it appears.</p>` : ''}
       ${eligible.length ? table(cols, eligible.map(row), { caption: 'Bronze eligible faculty' }) : (S.filters.status === 'bronzeProgress' ? '' : '<p class="muted">No faculty are Bronze eligible with the current filters.</p>')}
       <details class="data-alt"${S.filters.status === 'bronzeProgress' ? ' open' : ''}><summary>Not yet eligible (${not.length})</summary>${table(notCols, not.map((a, i) => row(a, i).concat([esc(a.bronze.missing.join('; ') + (suggestions(a).picks.length ? '. Next: ' + suggestions(a).picks.slice(0, 3).map(x => x.badge.name).join('; ') : ''))])), { caption: 'Faculty not yet eligible, closest first' })}</details>
     </div>`;
@@ -794,7 +781,7 @@ function leaderboardGroups(groups, label) {
     { caption: 'Top ' + label.toLowerCase() + 's (by average progress)' });
 }
 function themeCompletion(list) {
-  return THEMES.map(t => ({ t, rate: list.length ? list.filter(a => a.themes.find(x => x.id === t.id).done).length / list.length : 0 }));
+  return THEMES.filter(t => list.some(a => a.themes.find(x => x.id === t.id).count > 0)).map(t => ({ t, rate: list.length ? list.filter(a => a.themes.find(x => x.id === t.id).done).length / list.length : 0 }));
 }
 function collegeInsights(list, groups, groupLabel) {
   const strengths = [], gaps = [], recs = [];
@@ -807,10 +794,9 @@ function collegeInsights(list, groups, groupLabel) {
   if (gs.length) strengths.push(`${groupLabel} with the highest Bronze+ rate: ${gs[0].name} (${pct(gs[0].rate)}%, ${gs[0].n} faculty).`);
   gaps.push(`${tc.none} faculty (${pct(tc.none / n)}%) have not yet met Bronze.`);
   const low = themeRates[themeRates.length - 1];
-  gaps.push(`Weakest theme: ${low.t.short}, completed by only ${pct(low.rate)}% of faculty.`);
+  gaps.push(low.rate > 0 ? `Weakest theme: ${low.t.short}, completed by only ${pct(low.rate)}% of faculty.` : `Weakest theme: ${low.t.short}, not yet completed by any faculty.`);
   const close = list.filter(a => a.tier === 'none' && a.bronze.pts >= BRONZE_NEED - 2).length;
   if (close) gaps.push(`${close} faculty are within 2 requirements of Bronze.`);
-  if (tc.gold === 0) gaps.push('No Gold achievers recorded; the report holds no Gold badge or contribution evidence.');
   if (close) recs.push(`Send a targeted reminder to the ${close} faculty who are 1 to 2 requirements from Bronze.`);
   recs.push(`Offer an extra ${low.t.short} session: it is the least completed theme.`);
   if (tc.bronze > 0) recs.push(`Invite the ${tc.bronze} Bronze-only faculty to submit Silver evidence (application example and reflection).`);
@@ -828,17 +814,19 @@ function renderCollege() {
   const ins = collegeInsights(list, byGroup, groupLabel);
   S.collegeView = { list, tc, byGroup, groupLabel };
   root.innerHTML = `
+    <p class="small muted">College report generated: ${genDate()}</p>
     <div class="actions no-print">
       <button class="btn btn-primary" type="button" data-act="college-pdf">Export PDF</button>
       <button class="btn" type="button" data-act="college-xlsx">Export Excel</button>
+      <button class="btn" type="button" data-act="college-records" title="One JSON file with every faculty record, for the AWS faculty portal (each person sees only their own).">Export faculty records (AWS)</button>
       <button class="btn" type="button" data-act="print">Print</button>
     </div>
     <div class="grid g5">
       ${kpi('Total faculty', list.length, 'In the report, current filters')}
-      ${kpi('Bronze achievers', tc.bronze, 'Highest tier is Bronze', 'tier-bronze')}
-      ${kpi('Silver achievers', tc.silver, 'Highest tier is Silver', 'tier-silver')}
-      ${kpi('Gold achievers', tc.gold, 'Highest tier is Gold', 'tier-gold')}
-      ${kpi('In progress', tc.none, 'Badges earned, Bronze not yet met')}
+      ${tc.bronze ? kpi('Bronze achievers', tc.bronze, 'Highest tier is Bronze', 'tier-bronze') : ''}
+      ${tc.silver ? kpi('Silver achievers', tc.silver, 'Highest tier is Silver', 'tier-silver') : ''}
+      ${tc.none ? kpi('In progress', tc.none, 'Bronze not yet met') : ''}
+      ${kpi('Discipline Specific Certificate submissions', list.filter(a => a.bronze.disciplineCount > 0).length, 'Faculty who submitted')}
     </div>
     <div class="grid g2">
       ${chartCard('ch-c-tier', 'Tier distribution', 'Doughnut chart of faculty by highest tier')}
@@ -885,10 +873,10 @@ function collegeCharts(list, tc) {
     const tr = themeCompletion(list);
     const n = list.length || 1;
     return {
-      tier: { type: 'doughnut', data: { labels: ['No tier yet', 'Bronze', 'Silver', 'Gold'], datasets: [{ data: [tc.none, tc.bronze, tc.silver, tc.gold], backgroundColor: [P.none, P.bronze, P.silver, P.gold], borderColor: P.surface, borderWidth: 2 }] }, options: baseOptions(P, { plugins: { legend: { position: 'bottom', labels: { color: P.text } } } }) },
+      tier: { type: 'doughnut', data: (() => { const t = [['No tier yet', tc.none, P.none], ['Bronze', tc.bronze, P.bronze], ['Silver', tc.silver, P.silver]].filter(x => x[1] > 0); return { labels: t.map(x => x[0]), datasets: [{ data: t.map(x => x[1]), backgroundColor: t.map(x => x[2]), borderColor: P.surface, borderWidth: 2 }] }; })(), options: baseOptions(P, { plugins: { legend: { position: 'bottom', labels: { color: P.text } } } }) },
       badge: { type: 'bar', data: { labels: top.map(t => short(t[0], 36)), datasets: [{ label: 'Faculty who earned it', data: top.map(t => t[1]), backgroundColor: P.accent }] }, options: baseOptions(P, { indexAxis: 'y', plugins: { legend: { display: false } }, scales: axes(P, { xTitle: 'Faculty' }) }) },
       part: { type: 'bar', data: { labels: ms.months.map(monthLabel), datasets: [{ label: 'Faculty earning a badge', data: ms.faculty, backgroundColor: P.primary }] }, options: baseOptions(P, { plugins: { legend: { display: false } }, scales: axes(P, { yTitle: 'Faculty' }) }) },
-      comp: { type: 'bar', data: { labels: THEMES.map(t => short(t.short, 22)).concat(['Bronze']), datasets: [{ label: '% of faculty', data: tr.map(x => Math.round(x.rate * 100)).concat([Math.round((n - tc.none) / n * 100)]), backgroundColor: P.themes.concat([P.bronze]) }] }, options: baseOptions(P, { plugins: { legend: { display: false } }, scales: axes(P, { yTitle: '% of faculty', yExtra: { max: 100 } }) }) }
+      comp: { type: 'bar', data: { labels: tr.map(x => short(x.t.short, 22)).concat(['Bronze']), datasets: [{ label: '% of faculty', data: tr.map(x => Math.round(x.rate * 100)).concat([Math.round((n - tc.none) / n * 100)]), backgroundColor: tr.map(x => P.themes[THEMES.indexOf(x.t)]).concat([P.bronze]) }] }, options: baseOptions(P, { plugins: { legend: { display: false } }, scales: axes(P, { yTitle: '% of faculty', yExtra: { max: 100 } }) }) }
     };
   };
 }
@@ -982,34 +970,54 @@ class Pdf {
   save(name) { this.stampPages(); this.d.save(name); }
   base64() { this.stampPages(); const u8 = new Uint8Array(this.d.output('arraybuffer')); let bin = ''; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(bin); }
 }
+/* ---- Faculty self-service records (uploaded to the private AWS data bucket) ---- */
+function facultyRecord(a) {
+  const b = a.bronze;
+  return {
+    email: a.p.email.toLowerCase(), name: a.p.name, nameLatin: latinOnly(a.p.name) || '', college: a.p.college,
+    tier: a.tier, tierName: tierName(a.tier), period: yearText(),
+    totalBadges: a.totalCourses, disciplineSubmissions: b.disciplineCount, generated: genDate(),
+    bronze: { points: b.totalBronzeProgress, need: BRONZE_NEED, themePoints: b.themePts, disciplinePoints: b.discPts, earned: !!b.earned, via: b.via || null, themesMet: b.themesMet, discipline: !!b.hasDisciplineBadge, missing: b.missing.slice() },
+    themes: a.themes.filter(t => t.count > 0).map(t => ({ name: t.name, short: t.short, count: t.count, done: t.count >= RULES.bronzeSessionsPerTheme })),
+    silver: { earned: !!a.silver.earned },
+    next: a.bronze.earned ? [] : suggestions(a).picks.map(x => x.badge.name),
+    badges: a.badges.map(x => ({ name: x.name, date: x.date ? new Date(x.date).toISOString().slice(0, 10) : null, theme: (THEMES.find(t => t.id === S.themeMap[x.key]) || {}).short || null }))
+  };
+}
+function exportFacultyRecords() {
+  if (!S.loaded) return;
+  const records = {}; S.analyses.forEach(a => { records[a.p.email.toLowerCase()] = facultyRecord(a); });
+  const out = { generated: new Date().toISOString(), count: Object.keys(records).length, records };
+  downloadBlob(new Blob([JSON.stringify(out)], { type: 'application/json' }), 'faculty-records.json');
+  setStatus(out.count + ' faculty records exported. Upload faculty-records.json to the private data bucket (see the AWS guide).');
+}
 const fileStamp = () => new Date().toISOString().slice(0, 10);
 const yearText = () => S.year === 'all' ? 'All years' : 'Academic year ' + S.year;
 
 function exportIndividualPdf(mode) {
   const a = S.analyses.find(x => x.p.email === S.selected); if (!a) return;
-  const pdf = new Pdf('Faculty PD Achievement Report', 'Ajman University | Teaching & Learning Center | ' + yearText());
+  const pdf = new Pdf('Faculty PD Achievement Report', 'Ajman University | Teaching & Learning Center | ' + yearText() + ' | Generated ' + genDate());
   const sug = suggestions(a);
   pdf.h2('Profile');
   pdf.kv([['Name', latinOnly(a.p.name) || '(name in Arabic only)'], ['Email', a.p.email], ['College', a.p.college], ['Current tier', tierName(a.tier)]]);
-  pdf.kpis([['Total courses', a.totalCourses], ['CPD points', cpdPoints(a)], ['Badges earned', a.totalCourses + ['bronze', 'silver', 'gold'].filter(t => a[t].earned).length], ['Tier', tierName(a.tier)]]);
+  pdf.kpis([].concat(a.totalCourses ? [['Total courses', a.totalCourses]] : []).concat([['Discipline Specific Certificate submission', a.bronze.disciplineCount], ['Tier', tierName(a.tier)]]));
   pdf.h2('Tier progress');
   pdf.table(['Tier', 'Status', 'Progress', 'Note'], [
-    ['Bronze', ucfirst(a.bronze.status), pct(a.bronze.progress) + '%', `Bronze Progress ${bronzeProgressText(a)}; ${a.bronze.earned ? 'Eligible' : 'Not Yet Eligible'}`],
-    ['Silver', ucfirst(a.silver.status), pct(a.silver.progress) + '%', a.silver.earned ? 'Awarded' : 'Application example and reflective statement pending'],
-    ['Gold', ucfirst(a.gold.status), pct(a.gold.progress) + '%', a.gold.earned ? 'Awarded' : 'Contribution evidence not in report']], [1, 1, 1, 4]);
+    ['Bronze', ucfirst(a.bronze.status), pct(a.bronze.progress) + '%', `Bronze Progress ${bronzeProgressFull(a)}; ${a.bronze.earned ? 'Eligible' : 'Not Yet Eligible'}`],
+    ['Silver', ucfirst(a.silver.status), pct(a.silver.progress) + '%', a.silver.earned ? 'Awarded' : 'Application example and reflective statement pending']], [1, 1, 1, 4]);
+  pdf.p(BRONZE_RULE_TEXT);
   pdf.h2('Progress by theme');
-  pdf.table(['Theme', 'Sessions', 'Status'], a.themes.map(t => [t.name, t.count + ' of ' + RULES.bronzeSessionsPerTheme, t.done ? 'Complete' : t.count ? 'In progress' : 'Not started']), [5, 1.2, 1.5]);
+  pdf.table(['Theme', 'Sessions', 'Status'], a.themes.filter(t => t.count > 0).map(t => [t.name, Math.min(t.count, RULES.bronzeSessionsPerTheme) + ' of ' + RULES.bronzeSessionsPerTheme, t.done ? 'Complete' : 'In progress']), [5, 1.2, 1.5]);
   pdf.h2('Completed requirements');
   a.themes.filter(t => t.badges.length).forEach(t => { pdf.p(t.name, { bold: true }); pdf.bullets(t.badges.map(b => `${b.name} (${fmtDate(b.date)})`)); });
   const aw = a.badges.filter(b => SILVER_AWARD_KEYS.includes(b.key)); if (aw.length) { pdf.p('Tier awards', { bold: true }); pdf.bullets(aw.map(b => `${b.name} (${fmtDate(b.date)})`)); }
   pdf.h2('Missing requirements and gap analysis');
   const bm = bronzeMissing(a);
-  [['Bronze', bm], ['Silver', silverMissing(a)], ['Gold', goldMissing(a)]].forEach(([l, items]) => { pdf.p(l, { bold: true }); pdf.bullets(items.length ? items.map(i => i.text + (i.pending ? ' (not in report)' : '')) : ['Nothing outstanding']); });
+  [['Bronze', bm], ['Silver', silverMissing(a)]].forEach(([l, items]) => { pdf.p(l, { bold: true }); pdf.bullets(items.length ? items.map(i => i.text + (i.pending ? ' (not in report)' : '')) : ['Nothing outstanding']); });
   pdf.h2('Progress advisor');
   if (!a.bronze.earned) { pdf.p(`You are ${plural(sug.remaining, 'activity', 'activities')} away from achieving Bronze Tier.`, { bold: true }); if (sug.picks.length) pdf.bullets(sug.picks.slice(0, 5).map(x => `${x.badge.name} (${x.theme.short}, +${pct(x.gain)}% Bronze)`)); }
-  else if (!a.silver.earned) pdf.p('Bronze Tier requirements met. Submit an application example and reflective statement to the TLC, or complete the Essentials of Moodle Certificate, for Silver.');
-  else if (!a.gold.earned) pdf.p('Silver achieved. Gold needs a contribution beyond your own teaching; speak to the TLC to record it.');
-  else pdf.p('Gold Tier achieved.');
+  else if (!a.silver.earned) pdf.p('Bronze Tier requirements met. Submit an application example and reflective statement to the TLC for Silver.');
+  else pdf.p('Silver Tier achieved. Thank you for your contribution.');
   pdf.h2('Achievement timeline');
   pdf.table(['Date', 'Achievement', 'Theme'], a.badges.map(b => [fmtDate(b.date), b.name, S.themeMap[b.key] ? THEMES.find(t => t.id === S.themeMap[b.key]).short : (SILVER_AWARD_KEYS.includes(b.key) ? 'Tier award' : '')]), [1.3, 5, 2]);
   const fname = 'PD-report-' + (latinOnly(a.p.name).replace(/\s+/g, '-') || 'faculty') + '-' + fileStamp() + '.pdf';
@@ -1020,19 +1028,26 @@ function exportIndividualPdf(mode) {
 /* ---- email the individual report (opens Outlook with the PDF attached) ---- */
 function emailBody(a) {
   const nm = latinOnly(a.p.name) || 'Colleague'; const b = a.bronze; const L = [];
+  const done = a.themes.filter(t => t.count >= RULES.bronzeSessionsPerTheme).map(t => t.short).join(', ');
+  const stats = () => ['', '- Report generated: ' + genDate()]
+    .concat(a.totalCourses ? ['- Course badges earned: ' + a.totalCourses] : [])
+    .concat(['- Bronze progress: ' + bronzeProgressFull(a) + ' (6 points from 3 themes + 1 Discipline Specific Certificate submission)'])
+    .concat(done ? ['- Themes completed: ' + done] : [])
+    .concat(['- Discipline Specific Certificate submissions: ' + b.disciplineCount]);
   L.push('Dear ' + nm + ',', '');
   if (a.tier === 'silver') {
     L.push('Congratulations on reaching the Silver Tier of the AU Faculty Professional Development Framework. Thank you for your commitment to teaching and learning.');
-    if (b.earned) L.push('You have also met all Bronze Tier requirements (' + bronzeProgressText(a) + ').');
-    if (!b.earned) L.push('Your Bronze record currently shows ' + bronzeProgressText(a) + '. If you have completed other activities or submitted certificates, please let us know so we can update it.');
+    L.push.apply(L, stats());
+    if (b.earned) L.push('', 'You have also met all Bronze Tier requirements.');
+    else L.push('', 'Your Bronze record is incomplete in our data. If you have completed other activities or submitted certificates, please let us know so we can update it.');
   } else if (a.tier === 'bronze') {
-    L.push('Congratulations! You have achieved the Bronze Tier of the AU Faculty Professional Development Framework (' + bronzeProgressText(a) + ' requirements met' + (a.bronze.via === 'emc' ? ', by completing all five Essentials of Moodle Certificate courses, EMC 1-5' : '') + ').');
-    L.push('', '- Badges earned: ' + a.totalCourses + '; CPD points: ' + cpdPoints(a), a.bronze.via === 'emc' ? '- Essentials of Moodle Certificate: EMC 1-5 completed' : '- Themes completed: ' + (a.themes.filter(t => t.count >= RULES.bronzeSessionsPerTheme).map(t => t.short).join(', ')), '- Discipline-specific requirement: completed');
-    if (a.bronze.via === 'emc') L.splice(L.length - 1, 1);
+    L.push('Congratulations! You have achieved the Bronze Tier of the AU Faculty Professional Development Framework' + (b.via === 'emc' ? ', by completing all five Essentials of Moodle Certificate courses (EMC 1-5)' : '') + '.');
+    L.push.apply(L, stats());
     L.push('', 'Your attached report has the details. To continue towards Silver Tier, please submit an application example with a reflective statement to the TLC.');
   } else {
     L.push('Please find attached your AU Faculty Professional Development progress report.');
-    L.push('', '- Badges earned: ' + a.totalCourses + '; CPD points: ' + cpdPoints(a), '- Bronze progress: ' + bronzeProgressText(a), '- Themes with 2+ activities: ' + (a.themes.filter(t => t.count >= RULES.bronzeSessionsPerTheme).map(t => t.short).join(', ') || 'none yet'), '- Discipline-specific requirement: ' + (b.hasDisciplineBadge ? 'completed' : 'not yet recorded'));
+    L.push.apply(L, stats());
+    L.push('', BRONZE_RULE_TEXT);
     const sug = suggestions(a);
     if (sug.picks.length) { L.push('', 'Suggested next activities:'); sug.picks.forEach(x => L.push('- ' + x.badge.name + ' (' + x.theme.short + ')')); }
   }
@@ -1112,30 +1127,30 @@ function exportIndividualXlsx() {
   const a = S.analyses.find(x => x.p.email === S.selected); if (!a) return;
   const wb = XLSX.utils.book_new();
   const add = (name, aoa, widths) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = widths.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, name); };
-  add('Profile', [['Field', 'Value'], ['Name', a.p.name], ['Email', a.p.email], ['College', a.p.college], ['Academic year filter', yearText()], ['Current tier', tierName(a.tier)], ['Total courses', a.totalCourses], ['CPD points', cpdPoints(a)]], [24, 50]);
-  add('Tiers', [['Tier', 'Status', 'Progress %', 'Note'], ['Bronze', a.bronze.status, pct(a.bronze.progress), `Bronze Progress ${bronzeProgressText(a)}; ${a.bronze.earned ? 'Eligible' : 'Not Yet Eligible'}`], ['Silver', a.silver.status, pct(a.silver.progress), a.silver.earned ? 'Awarded' : 'Evidence pending'], ['Gold', a.gold.status, pct(a.gold.progress), a.gold.earned ? 'Awarded' : 'Evidence not in report']], [10, 12, 12, 60]);
-  add('Themes', [['Theme', 'Sessions completed', 'Sessions needed', 'Complete']].concat(a.themes.map(t => [t.name, t.count, RULES.bronzeSessionsPerTheme, t.done ? 'Yes' : 'No'])), [55, 18, 16, 10]);
+  add('Profile', [['Field', 'Value'], ['Name', a.p.name], ['Email', a.p.email], ['College', a.p.college], ['Academic year filter', yearText()], ['Current tier', tierName(a.tier)], ['Report generated', genDate()]].concat(a.totalCourses ? [['Total courses', a.totalCourses]] : []).concat([['Discipline Specific Certificate submissions', a.bronze.disciplineCount], ['Bronze requirement', BRONZE_RULE_TEXT]]), [40, 70]);
+  add('Tiers', [['Tier', 'Status', 'Progress %', 'Note'], ['Bronze', a.bronze.status, pct(a.bronze.progress), `Bronze Progress ${bronzeProgressFull(a)}; ${a.bronze.earned ? 'Eligible' : 'Not Yet Eligible'}`], ['Silver', a.silver.status, pct(a.silver.progress), a.silver.earned ? 'Awarded' : 'Evidence pending']], [10, 12, 12, 60]);
+  add('Themes', [['Theme', 'Sessions completed', 'Sessions needed', 'Complete']].concat(a.themes.filter(t => t.count > 0).map(t => [t.name, Math.min(t.count, RULES.bronzeSessionsPerTheme), RULES.bronzeSessionsPerTheme, t.done ? 'Yes' : 'No'])), [55, 18, 16, 10]);
   add('Badges', [['Badge', 'Theme', 'Date earned', 'Delivery']].concat(a.badges.map(b => [b.name, S.themeMap[b.key] ? THEMES.find(t => t.id === S.themeMap[b.key]).name : '', b.date ? fmtDate(b.date) : '', b.delivery])), [60, 45, 16, 14]);
-  const miss = []; [['Bronze', bronzeMissing(a)], ['Silver', silverMissing(a)], ['Gold', goldMissing(a)]].forEach(([t, items]) => items.forEach(i => miss.push([t, i.text, i.pending ? 'Not in report' : ''])));
+  const miss = []; [['Bronze', bronzeMissing(a)], ['Silver', silverMissing(a)]].forEach(([t, items]) => items.forEach(i => miss.push([t, i.text, i.pending ? 'Not in report' : ''])));
   add('Missing', [['Tier', 'Requirement', 'Data note']].concat(miss), [10, 80, 16]);
   XLSX.writeFile(wb, 'PD-report-' + (latinOnly(a.p.name).replace(/\s+/g, '-') || 'faculty') + '-' + fileStamp() + '.xlsx');
 }
 function facultyRows(list) {
-  return [['Name', 'Email', 'College', 'Tier', 'Bronze Progress', 'Bronze Status', 'Bronze %', 'Silver %', 'Gold %', 'Courses', 'Active', 'Last badge date'].concat(THEMES.map(t => t.short + ' sessions'))]
-    .concat(list.map(a => [a.p.name, a.p.email, a.p.college, tierName(a.tier), bronzeProgressText(a), a.bronze.eligible ? 'Eligible \u2705' : 'Not Yet Eligible', pct(a.bronze.progress), pct(a.silver.progress), pct(a.gold.progress), a.totalCourses, a.active ? 'Yes' : 'No', a.lastDate ? fmtDate(a.lastDate) : ''].concat(a.themes.map(t => t.count))));
+  return [['Name', 'Email', 'College', 'Tier', 'Bronze Progress (6 + 1)', 'Bronze Status', 'Bronze %', 'Silver %', 'Discipline Specific Certificate submissions', 'Courses', 'Active', 'Last badge date'].concat(THEMES.map(t => t.short + ' sessions'))]
+    .concat(list.map(a => [a.p.name, a.p.email, a.p.college, tierName(a.tier), bronzeProgressFull(a), a.bronze.eligible ? 'Eligible \u2705' : 'Not Yet Eligible', pct(a.bronze.progress), pct(a.silver.progress), a.bronze.disciplineCount, a.totalCourses, a.active ? 'Yes' : 'No', a.lastDate ? fmtDate(a.lastDate) : ''].concat(a.themes.map(t => nz(t.count)))));
 }
 function exportCollegePdf() {
-  const v = S.collegeView; const pdf = new Pdf('College PD Achievement Report', `Ajman University | ${yearText()} | College: ${S.filters.college === 'all' ? 'All' : S.filters.college}`);
-  pdf.kpis([['Total faculty', v.list.length], ['Bronze', v.tc.bronze], ['Silver', v.tc.silver], ['Gold', v.tc.gold], ['In progress', v.tc.none]]);
+  const v = S.collegeView; const pdf = new Pdf('College PD Achievement Report', `Ajman University | ${yearText()} | College: ${S.filters.college === 'all' ? 'All' : S.filters.college} | Generated ${genDate()}`);
+  pdf.kpis([['Total faculty', v.list.length]].concat(v.tc.bronze ? [['Bronze', v.tc.bronze]] : []).concat(v.tc.silver ? [['Silver', v.tc.silver]] : []).concat(v.tc.none ? [['In progress', v.tc.none]] : []).concat([['Discipline submissions', v.list.filter(a => a.bronze.disciplineCount > 0).length]]));
   const imgs = renderToImages(collegeCharts(v.list, v.tc));
   pdf.h2('Tier distribution and badge achievement'); pdf.image(imgs.tier, 300); pdf.image(imgs.badge);
   pdf.h2('Participation and completion rates'); pdf.image(imgs.part); pdf.image(imgs.comp);
   pdf.h2('Leaderboard: top faculty');
-  pdf.table(['#', 'Faculty', 'College', 'Tier', 'Courses', 'Bronze Progress', 'Bronze Status'], v.list.slice().sort((x, y) => y.tierRank - x.tierRank || y.progress - x.progress || y.totalCourses - x.totalCourses).slice(0, 10).map((a, i) => [i + 1, latinOnly(a.p.name) || a.p.email, a.p.college, tierName(a.tier), a.totalCourses, bronzeProgressText(a), a.bronze.eligible ? 'Eligible' : 'Not Yet Eligible']), [0.5, 3, 3.6, 1.2, 1, 1.3, 1.6]);
+  pdf.table(['#', 'Faculty', 'College', 'Tier', 'Courses', 'Bronze Progress', 'Bronze Status'], v.list.slice().sort((x, y) => y.tierRank - x.tierRank || y.progress - x.progress || y.totalCourses - x.totalCourses).slice(0, 10).map((a, i) => [i + 1, latinOnly(a.p.name) || a.p.email, a.p.college, tierName(a.tier), nz(a.totalCourses), bronzeProgressText(a), a.bronze.eligible ? 'Eligible' : 'Not Yet Eligible']), [0.5, 3, 3.6, 1.2, 1, 1.3, 1.6]);
   pdf.h2('Bronze Tier report');
   const elig = v.list.filter(a => a.bronze.eligible).sort((x, y) => String(x.p.name).localeCompare(String(y.p.name)));
-  pdf.p(`${elig.length} of ${v.list.length} faculty are Bronze eligible (at least 2 approved sessions in each of 3 themes, plus the ${BRONZE_DISCIPLINE_NAME} badge).`);
-  if (elig.length) pdf.table(['#', 'Faculty', 'College', 'Bronze Progress'], elig.map((a, i) => [i + 1, latinOnly(a.p.name) || a.p.email, a.p.college, bronzeProgressText(a)]), [0.5, 3.5, 4, 1.5]);
+  pdf.p(`${elig.length} of ${v.list.length} faculty are Bronze eligible. ${BRONZE_RULE_TEXT} Report generated: ${genDate()}.`);
+  if (elig.length) pdf.table(['#', 'Faculty', 'College', 'Bronze Progress'], elig.map((a, i) => [i + 1, latinOnly(a.p.name) || a.p.email, a.p.college, bronzeProgressFull(a)]), [0.5, 3.3, 3.8, 2]);
   pdf.h2('Leaderboard: top ' + v.groupLabel.toLowerCase() + 's');
   pdf.table(['#', v.groupLabel, 'Faculty', 'Bronze+', 'Avg progress'], v.byGroup.slice().sort((x, y) => y.avg - x.avg).slice(0, 10).map((g, i) => [i + 1, g.name, g.n, pct(g.rate) + '%', pct(g.avg) + '%']), [0.5, 5, 1.2, 1.2, 1.4]);
   const ins = collegeInsights(v.list, v.byGroup, v.groupLabel);
@@ -1145,13 +1160,13 @@ function exportCollegePdf() {
 function exportCollegeXlsx() {
   const v = S.collegeView; const wb = XLSX.utils.book_new();
   const ins = collegeInsights(v.list, v.byGroup, v.groupLabel);
-  const sum = [['Measure', 'Value'], ['Academic year', yearText()], ['College filter', S.filters.college], ['Total faculty', v.list.length], ['Bronze achievers', v.tc.bronze], ['Silver achievers', v.tc.silver], ['Gold achievers', v.tc.gold], ['In progress', v.tc.none], [], ['Strengths'], ...ins.strengths.map(s => [s]), [], ['Gaps'], ...ins.gaps.map(s => [s]), [], ['Recommendations'], ...ins.recs.map(s => [s])];
+  const sum = [['Measure', 'Value'], ['Report generated', genDate()], ['Academic year', yearText()], ['College filter', S.filters.college], ['Total faculty', v.list.length], ['Bronze achievers', v.tc.bronze], ['Silver achievers', v.tc.silver], ['In progress', v.tc.none], ['Faculty with a Discipline Specific Certificate submission', v.list.filter(a => a.bronze.disciplineCount > 0).length], ['Bronze requirement', BRONZE_RULE_TEXT], [], ['Strengths'], ...ins.strengths.map(s => [s]), [], ['Gaps'], ...ins.gaps.map(s => [s]), [], ['Recommendations'], ...ins.recs.map(s => [s])];
   const add = (n, aoa, w) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = w.map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, n); };
   add('Summary', sum, [40, 60]);
   add('Faculty', facultyRows(v.list), [34, 30, 40, 12, 14, 18, 10, 10, 10, 9, 8, 14, 12, 12, 12, 12, 12]);
   const byN = (x, y) => (y.bronze.eligible - x.bronze.eligible) || (y.bronze.totalBronzeProgress - x.bronze.totalBronzeProgress) || String(x.p.name).localeCompare(String(y.p.name));
-  add('Bronze Tier', [['Name', 'Email', 'College', 'Themes met (of 3)', 'Strongest themes', 'Learning Design', 'Assessment & Feedback', 'Inclusive Teaching', 'Digital Pedagogy', 'Reflective Practice', 'Discipline badge', 'Bronze Progress', 'Bronze Status', 'Missing requirements']].concat(v.list.slice().sort(byN).map(a => [a.p.name, a.p.email, a.p.college, Math.min(a.bronze.themesMet, 3), a.bronze.slots.map(t => t.short + ' ' + t.count).join(', '), a.bronze.themeCounts.LD, a.bronze.themeCounts.AF, a.bronze.themeCounts.IT, a.bronze.themeCounts.DP, a.bronze.themeCounts.RP, a.bronze.via === 'emc' ? 'Via EMC' : (a.bronze.hasDisciplineBadge ? 'Yes' : 'No'), bronzeProgressText(a), a.bronze.eligible ? 'Eligible \u2705' : 'Not Yet Eligible', a.bronze.missing.join('; ')])), [34, 30, 40, 16, 30, 14, 18, 16, 16, 16, 16, 15, 18, 100]);
-  add(v.groupLabel + 's', [[v.groupLabel, 'Faculty', 'No tier', 'Bronze', 'Silver', 'Gold', 'Bronze+ %', 'Avg progress %']].concat(v.byGroup.map(g => [g.name, g.n, g.tiers.none, g.tiers.bronze, g.tiers.silver, g.tiers.gold, pct(g.rate), pct(g.avg)])), [44, 9, 9, 9, 9, 9, 11, 14]);
+  add('Bronze Tier', [['Name', 'Email', 'College', 'Themes complete', 'Themes started', 'Learning Design', 'Assessment & Feedback', 'Inclusive Teaching', 'Digital Pedagogy', 'Reflective Practice', 'Discipline Specific Certificate submissions', 'Bronze Progress (6 + 1)', 'Bronze Status', 'Missing requirements']].concat(v.list.slice().sort(byN).map(a => [a.p.name, a.p.email, a.p.college, nz(Math.min(a.bronze.themesMet, 3)), a.bronze.shown.map(t => t.short + ' ' + t.count).join(', '), nz(a.bronze.themeCounts.LD), nz(a.bronze.themeCounts.AF), nz(a.bronze.themeCounts.IT), nz(a.bronze.themeCounts.DP), nz(a.bronze.themeCounts.RP), a.bronze.via === 'emc' ? 'Via EMC' : a.bronze.disciplineCount, bronzeProgressFull(a), a.bronze.eligible ? 'Eligible \u2705' : 'Not Yet Eligible', a.bronze.missing.join('; ')])), [34, 30, 40, 16, 30, 14, 18, 16, 16, 16, 16, 15, 18, 100]);
+  add(v.groupLabel + 's', [[v.groupLabel, 'Faculty', 'No tier', 'Bronze', 'Silver', 'Bronze+ %', 'Avg progress %']].concat(v.byGroup.map(g => [g.name, g.n, nz(g.tiers.none), nz(g.tiers.bronze), nz(g.tiers.silver), pct(g.rate), pct(g.avg)])), [44, 9, 9, 9, 9, 11, 14]);
   const bc = new Map(); v.list.forEach(a => a.badges.forEach(b => bc.set(b.name, (bc.get(b.name) || 0) + 1)));
   add('Badges', [['Badge', 'Faculty']].concat(Array.from(bc).sort((a, b) => b[1] - a[1])), [70, 10]);
   XLSX.writeFile(wb, 'College-PD-report-' + fileStamp() + '.xlsx');
@@ -1169,8 +1184,8 @@ function showNotes() {
   if (S.courseFile) items.push(`Course report ${S.courseFile}: ${S.courseCount} courses aligned to categories. Categories ignored: ${(S.courseIgnored || []).join('; ') || 'none'}.`); else items.push('Using the built-in course list (from the supplied Course Report). Load your latest course report to re-align categories.');
   alignmentReview().forEach(t => items.push(t));
   if (n.unmappedColleges.size) items.push(`${Array.from(n.unmappedColleges.values()).reduce((a, b) => a + b, 0)} faculty have a college value that could not be matched (shown as "${UNMAPPED_COLLEGE}"): ${Array.from(n.unmappedColleges.keys()).slice(0, 6).join('; ')}.`);
-  if (!Array.from(S.catalog.keys()).some(isDisciplineKey)) items.push(`No "${BRONZE_DISCIPLINE_NAME}" badge was found in this file, so no faculty can be Bronze eligible until it appears.`);
-  items.push('Rank and Silver/Gold evidence are not in the Moodle badge report.');
+  if (!Array.from(S.catalog.keys()).some(isDisciplineKey)) items.push(`No "${BRONZE_DISCIPLINE_NAME}" badge was found in this file, so only faculty who completed EMC 1-5 can be Bronze eligible until it appears.`);
+  items.push('Rank and Silver evidence are not in the Moodle badge report.');
   body.innerHTML = '<ul>' + items.map(i => `<li>${esc(i)}</li>`).join('') + '</ul>';
   el.hidden = false;
 }
@@ -1247,7 +1262,7 @@ function parseCourseReport(raw) {
 function alignmentReview() {
   const items = []; if (!S.loaded) return items;
   const miss = [];
-  S.catalog.forEach(c => { if (c.count > 0 && !COURSE_BY_KEY[c.key] && !SILVER_AWARD_KEYS.includes(c.key) && !GOLD_AWARD_KEYS.includes(c.key) && !isDisciplineKey(c.key) && !SERIES_THEME_BADGES[c.key]) miss.push(c.name); });
+  S.catalog.forEach(c => { if (c.count > 0 && !COURSE_BY_KEY[c.key] && !SILVER_AWARD_KEYS.includes(c.key) && !isDisciplineKey(c.key) && !SERIES_THEME_BADGES[c.key]) miss.push(c.name); });
   if (miss.length) items.push(`${miss.length} earned badge(s) are not in the course report, so they have no category: ${miss.slice(0, 6).join('; ')}${miss.length > 6 ? '...' : ''}.`);
   if (!Array.from(S.catalog.values()).some(c => c.count > 0 && isDisciplineKey(c.key)) && !Object.keys(COURSE_BY_KEY).some(isDisciplineKey)) items.push('"Discipline Specific Certificates Submission" is in neither report.');
   return items;
@@ -1326,6 +1341,7 @@ function runAction(act) {
     else if (act === 'ind-xlsx') exportIndividualXlsx();
     else if (act === 'college-pdf') exportCollegePdf();
     else if (act === 'college-xlsx') exportCollegeXlsx();
+    else if (act === 'college-records') exportFacultyRecords();
   } catch (e) { console.error(e); setStatus('Export failed. ' + e.message, true); }
 }
 
