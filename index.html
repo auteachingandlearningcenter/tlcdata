@@ -43,16 +43,6 @@
 <section id="settings" class="settings no-print" hidden aria-label="Settings">
   <div class="settings-grid">
     <div class="field">
-      <label for="set-cycle">Academic year starts in</label>
-      <select id="set-cycle">
-        <option value="1">January (calendar year)</option><option value="2">February</option><option value="3">March</option>
-        <option value="4">April</option><option value="5">May</option><option value="6">June</option><option value="7">July</option>
-        <option value="8">August</option><option value="9" selected>September</option><option value="10">October</option>
-        <option value="11">November</option><option value="12">December</option>
-      </select>
-      <p class="hint">Cycle dates are not in the badge report. Change this once the TLC confirms them.</p>
-    </div>
-    <div class="field">
       <label for="set-active">Active participant window (days)</label>
       <input id="set-active" type="number" min="7" max="365" value="60">
       <p class="hint">Active = earned a badge within this many days of the newest badge in the file.</p>
@@ -130,6 +120,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="script.js"></script>
 </body>
 </html>
